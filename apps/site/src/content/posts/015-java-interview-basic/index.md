@@ -1132,7 +1132,7 @@ Java反射主要围绕Class对象展开，通过它可以获取构造方法、�
 - **Method**：用于获取方法信息，并通过invoke调用方法。
 - **Field**：用于读取或者修改字段值。
 
-#### 反射能随意访问私有成员吗？
+#### 反射能随意修改私有成员吗？
 
 不能说完全没有限制。`getMethod`主要获取public方法，包括继承的方法；`getDeclaredMethod`可以获取当前类声明的方法，包括private方法，但不包含继承来的方法。**能获取方法信息，不代表就有权限调用它。**
 
@@ -1176,29 +1176,285 @@ Spring 通过 XML 或 properties 配置 Bean 时，大致过程是：
 
 ## 注解
 
-> 注解的原理、底层实现以及作用域
+> 注解的原理、注解解析的原理、作用域、元注解等
 
 ### 注解的原理
 
-注解本质是一个继承 `Annotation` 的特殊接口，其具体实现类是Java运行时生成的动态代理类。
+注解本质是一个继承 `Annotation` 的**特殊接口**，其**具体实现类是Java运行时生成的动态代理类**。
+
+通过反射获取注解时，返回的是Java运行时生成的动态代理对象。
+通过代理对象**调用自定义注解的方法，会最终调用AnnotationInvocationHandler的invoke方法**。
+**该方法会从memberValues这个Map中索引出对应的值**。
+**而memberValues的来源是Java常量池**。
+
+### 元注解
+
+| 元注解        | 作用                                                   |
+| :------------ | :----------------------------------------------------- |
+| `@Target`     | 声明这个注解可以用在哪些位置（类、方法、字段、参数等） |
+| `@Retention`  | 声明这个注解保留到哪个阶段（源码、字节码、运行时）     |
+| `@Documented` | 声明这个注解是否出现在 Javadoc 中                      |
+| `@Inherited`  | 声明子类是否自动继承父类上的该注解                     |
+| `@Repeatable` | 声明同一个位置能否重复使用该注解（Java 8+）            |
 
 ### 注解解析的底层实现
+
+注解本质为特殊接口，继承自 `java.lang.annotation.Annotation` 接口，**所以注解也叫声明式接口**。
+
+例如：定义一个简单注解，
+
+```java
+public @interface MyAnnotation {
+    String value();
+}
+```
+
+编译后，Java 编译器会将其转换为一个继承 Annotation 的接口，并生成对应的字节码文件。
+
+根据**注解的作用范围**，Java 注解分类为：
+
+- **源码级别注解** ：仅存在于源码中，编译后不会保留（`@Retention(RetentionPolicy.SOURCE)`）。
+- **类文件级别注解** ：保留在 `.class` 文件中，但运行时不可见（`@Retention(RetentionPolicy.CLASS)`）。
+- **运行时注解** ：保留在 `.class` 文件中，并且可以通过反射在运行时访问（`@Retention(RetentionPolicy.RUNTIME)`）。
+
+显然，只有<u>**运行时注解**可以通过**反射**机制进行**解析**</u>。
+
+当注解被标记为 `RUNTIME` 时，Java 编译器会在生成的 `.class` 文件中保存注解信息。这些信息存储在字节码的属性表（Attribute Table）中，具体包括以下内容：
+
+- **RuntimeVisibleAnnotations** ：存储运行时可见的注解信息。
+- **RuntimeInvisibleAnnotations** ：存储运行时不可见的注解信息。
+- **RuntimeVisibleParameterAnnotations** 和 **RuntimeInvisibleParameterAnnotations** ：存储方法参数上的注解信息。
+
+通过工具（如 `javap -v`）可以查看 `.class` 文件中的注解信息。
+
+**注解的解析主要依赖于 Java 的反射机制。**解析注解的基本流程如下：
+
+1. 获取注册信息：通过反射 API 可获取类、方法、字段等元素上的注解。如：
+
+   ```java
+   Class<?> clazz = MyClass.class;
+   MyAnnotation annotation = clazz.getAnnotation(MyAnnotation.class);
+   if (annotation != null) {
+       System.out.println(annotation.value());
+   }
+   ```
+
+2. 底层原理：反射机制的核心类是 `java.lang.reflect.AnnotatedElement`，它**是所有可以被注解修饰的元素（如 `Class`、`Method`、`Field` 等）的父接口**。该接口提供了以下方法：
+
+   - `getAnnotation(Class<T> annotationClass)`：获取指定类型的注解。
+   - `getAnnotations()`：获取所有注解。
+   - `isAnnotationPresent(Class<? extends Annotation> annotationClass)`：判断是否包含指定注解。
+
+   这些方法本身由**纯 Java 实现**，并不是 native 方法。
+   以 `Class.getAnnotation(...)` 为例，其内部会先触发注解数据的延迟解析：通过 `AnnotationParser.parseAnnotations(...)` 读取 JVM 在类加载阶段从 class 文件属性表（`RuntimeVisibleAnnotations` 等）中抽取并传回的**原始字节**，**反序列化**成 `Map<Class<? extends Annotation>, Annotation>`，最终以**动态代理对象**（`AnnotationInvocationHandler`）的形式返回给调用方。
+
+JVM 在类加载阶段确实会解析 `.class` 文件中的注解信息，但这部分工作对应的 native 接口位于底层的常量池与属性表读取，而不是 `getAnnotation` 这一层 API。
+
+![反射读取注解：从字节码到代理对象](https://cdn.xiaolincoding.com/xiaolinnote/interview/images/java/d033e77a_annotation-proxy-parsing.png)
+
+因此，**注解解析的底层实现主要依赖于 Java 的反射机制和字节码文件的存储**。通过 `@Retention` 元注解可以控制注解的保留策略，当使用 `RetentionPolicy.RUNTIME` 时，可以在运行时通过反射 API 来解析注解信息。在 JVM 层面，会从字节码文件中读取注解信息，并创建注解的代理对象来获取注解的属性值。
+
+### 注解的作用域
+
+**注解的作用域（Scope）**指的是**注解可以应用在哪些程序元素上**，由**元注解 `@Target` 配合 `ElementType` 枚举来指定**。在 Java 21 中，`ElementType` 共有 12 种取值：
+
+1. `TYPE`：类、接口、枚举、注解类型
+2. `FIELD`：字段（包括枚举常量）
+3. `METHOD`：方法
+4. `PARAMETER`：方法或构造器的参数
+5. `CONSTRUCTOR`：构造方法
+6. `LOCAL_VARIABLE`：局部变量
+7. `ANNOTATION_TYPE`：注解类型本身（即元注解）
+8. `PACKAGE`：包（写在 `package-info.java` 中）
+9. `TYPE_PARAMETER`：类型参数声明（Java 8 新增，用于泛型形参上）
+10. `TYPE_USE`：任何使用类型的地方（Java 8 新增，常用于配合 Checker Framework 做类型检查）
+11. `MODULE`：模块（Java 9 模块系统引入）
+12. `RECORD_COMPONENT`：记录类组件（Java 16 引入 record 时新增）
+
+其中最常用的是 `TYPE`、`FIELD`、`METHOD`、`PARAMETER` 这几种。如果定义注解时不显式指定 `@Target`，那么该注解默认可以用于上述除 `TYPE_PARAMETER` 和 `TYPE_USE` 之外的所有位置。
 
 ## 异常
 
 > 异常体系，异常处理……
 
+![异常体系](https://cdn.xiaolincoding.com//picgo/1720683900898-1d0ce69d-4b5d-41a6-a5df-022e42f8f4c5.webp)
+Java 的异常体系主要基于 `Throwable` 及其子类。
 
+`Throwable` 有两个重要的子类：`Error` 和 `Exception`，它们分别代表了不同类型的异常情况：
+
+1. **`Error` (错误)**： 表示**运行环境的错误**，错误是**程序无法处理的严重问题**，如虚拟机错误、动态链接库失效等。程序不应该尝试捕获这类错误。例如，`OutOfMemoryError`、`StackOverflowError` 等。
+2. **`Exception` (异常)**： 表示**程序本身可以处理的异常情况**。异常分为两大类：
+   - **非运行时异常（受检异常，Checked Exception）**： 这类异常**在编译时就必须被捕获或者声明抛出**。它们通常是外部错误，如文件不存在 (`FileNotFoundException`)、类未找到 (`ClassNotFoundException`) 等。非运行时异常强制程序员处理这些可能出现的问题，增强了程序的健壮性。
+   - **运行时异常（非受检异常，Unchecked Exception 或 RuntimeException）**： 这类异常特指 `RuntimeException` 及其子类。它与 `Error` 一起构成了 Java 中的**非受检异常**家族。运行时异常**由程序逻辑错误导致**，如空指针访问 (`NullPointerException`)、数组越界 (`ArrayIndexOutOfBoundsException`) 等。运行时异常是不需要在编译时强制捕获或声明的。
+
+### Java 的异常处理
+
+#### try-catch：捕获并处理异常
+
+try中放可能抛出异常的代码，catch匹配对应的异常类型。
+发生异常后，try中异常位置后面的代码不会继续执行，而是跳到匹配的catch。
+
+如果有多个catch，应该<u>把具体的异常类型放在前面，范围大的放在后面</u>，避免父类异常把子类异常提前接住。没有匹配的catch，异常就继续向调用方传播。
+
+#### throw和throws：抛出与声明
+
+throw用在**方法体**里，主动抛出一个异常对象；
+
+throws用在**方法声明**上，说明这个方法可能把哪些异常交给调用方。
+
+#### finally：执行清理逻辑
+
+正常进入try之后，不管是正常结束、抛出异常，还是执行return，**通常**都会执行finally。但不能说它在所有情况下都一定执行，比如JVM直接退出、进程被强制终止，或者代码一直没有离开try，finally就可能无法执行。
+
+此外注意，**不要在finally里写return**，因为它可能覆盖try、catch中的返回值，甚至把原本应该传播的异常吞掉。
+
+#### try-with-resources：自动关闭资源
+
+对于文件流、数据库连接等实现了**`AutoCloseable`接口**的资源，可以使用try-with-resources。离开try时会自动调用close，比自己在finally里写关闭逻辑更方便。
+
+```java
+try (BufferedReader reader = new BufferedReader(new FileReader("data.txt"))) {
+    System.out.println(reader.readLine());
+} catch (IOException e) {
+    throw new IllegalStateException("读取文件失败", e);
+}
+```
+
+**若声明了多个资源，会按声明的相反顺序关闭**。
+如果try中的业务代码和close都抛出异常，业务异常会保留为主异常，关闭异常作为suppressed异常附加上去，可以通过getSuppressed查看。
+
+实际开发中，异常处理还要避免空catch。能够处理就给出明确的恢复逻辑，不能处理就向上抛出，包装异常时保留原始cause，方便定位问题。
+
+### try catch中的语句运行情况
+
+try块中的代码将按顺序执行，如果抛出异常，将在catch块中进行匹配和处理，然后程序将继续执行catch块之后的代码。如果没有匹配的catch块，异常将被传递给上一层调用的方法。
+
+### try{return “a”} finally{return “b”}这条语句返回啥
+
+finally块中的return语句会**覆盖**try块中的return返回，因此，该语句将返回"b"。
 
 ## Object
 
 > 类内方法，==与equals，equals与hashcode，string常用方法，String与StringBuffer与StringBuilder
 
+### Object类内方法
 
+Object 类是所有类的超类，默认提供 **11 个核心方法**，主要用于：对象比较、哈希、字符串表示、线程同步等。
+
+#### equals
+
+默认实现是比较两个对象的内存地址，效果等同 `==`。但实际开发中常需要俺对象内容比较，此时就需要重写 `equals`，比如：
+
+```java
+class User {
+    private int id;
+    private String name;
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        if (obj == null || getClass() != obj.getClass()) return false;
+        User user = (User) obj;
+        return id == user.id;
+    }
+}
+```
+
+#### hashCode
+
+hashCode，与equals配套，若 equals 重写则 hashCode 亦然。原因在于：Java约定如果两个对象 equals 返回 ture，它们的 hashCode 必须相等；若 hashCode 不相等，则 equals 一定返回 false。
+
+若只重写 equals 不重写 hashCode，会导致对象在 HashMap/HashSet 等集合中无法正确存储。比如：两个 id 相同的 User 对象，equals 返回 true，但 hashCode 不同，会被当成两个不同元素存入集合。重写示例：
+
+```java
+@Override
+public int hashCode() {
+    return Integer.hashCode(id);
+}
+```
+
+#### toString
+
+默认返回`类名加@加对象的哈希码十六进制表示`，比如：`User@1b6d3586`，可读性差。实际开发中重写它是为了返回对象的具体信息，方便日志打印和调试。例如：
+
+```java
+@Override
+public String toString() {
+    return "User{id=" + id + ", name=" + name + "}";
+}
+```
+
+#### getClass
+
+**返回对象运行时的实际类对象**，和编译时类型可能不同，并且此方法不能重写。
+
+比如：父类 Animal 的子类 Dog，`Animal animal = new Dog`，animal.getClass 返回的是 Dog 的类对象，常用于反射场景，比如通过 getClass 获取类的属性和方法。
+
+```java
+Animal animal = new Dog();
+Class<?> clazz = animal.getClass();
+System.out.println(clazz.getName()); // 输出Dog
+```
+
+#### clone
+
+用于创建对象的浅拷贝。
+
+**默认是浅拷贝**意味着：如果对象有引用类型属性，拷贝后的对象和原对象会共享该引用属性。
+
+使用 clone 需要让类实现 Cloneable 接口，否则会抛出 `CloneNotSupportedException`。
+
+```java
+class Product implements Cloneable {
+    private String name;
+    private double price;
+
+    @Override
+    protected Object clone() throws CloneNotSupportedException {
+        return super.clone();
+    }
+}
+```
+
+#### notify/notifyAll
+
+都是**用于多线程同步**，和 **synchronized 配合使用**，作用是**唤醒等待当前对象锁的线程**。
+
+notify 是随机唤醒一个等待线程；
+notifyAll 是唤醒所有等待线程；比如生产者消费者模式中，生产者生产完数据后调用 notifyAll，唤醒等待的消费者线程。
+
+#### wait
+
+wait 方法有三个重载，作用是**让当前持有对象锁的线程释放锁并进入等待状态**，直到被 notify/notifyAll 唤醒或者等待时间到期。同样需要在 synchronized 同步块或方法中使用，否则会抛 `IllegalMonitorStateException`，比如：
+
+```java
+synchronized (lockObj) {
+    while (条件不满足) {
+        lockObj.wait(1000); // 等待1秒，超时自动唤醒
+    }
+    // 执行业务逻辑
+}
+```
+
+#### finalize
+
+是对象被垃圾回收器回收前会调用的方法，默认是空实现。但现在**基本不推荐使用**，因为它的执行时机不确定，可能很久才执行甚至不执行，而且可能导致对象复活，影响垃圾回收效率。Java9 之后已经标记为过时，替代方案是使用 try with resources 或者 PhantomReference 来处理资源释放
+
+### == 与 equals
+
+### hashcode 与 equals
+
+### String 常用方法
+
+### String、StringBuffer、StringBuilder
 
 ## 新特性
 
 > Java8主要新特性（Lambda，Stream API，CompletableFuture…），Java21主要新特性
+
+### Java8
+
+### Java21
 
 
 
