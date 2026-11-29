@@ -1442,11 +1442,63 @@ synchronized (lockObj) {
 
 ### == 与 equals
 
+#### `==`
+
+1. 比较基本数据类型，直接比数值
+2. 比较对象（引用类型），比较地址是否相同，即：两个变量是否指向内存中同一个对象
+
+此外，这里有一个面试陷阱，**字符串常量池**问题：
+
+```java
+String c = "hello";
+String d = "hello";
+
+System.out.println(c == d);  // 输出 true
+```
+
+原因在于：直接使用双引号创建字符串，JVM去“字符串常量池”，若池子中已有`hello`，则复用，所以地址自然一样，故`==`返回`true`。
+
+#### equals
+
+作为 Object 类里定义的一个方法，所有Java对象继承了它。**默认行为同`==`**，也是比地址。
+
+关键在于，许多常用类（String、Integer……）都**重写**了此方法，使得不再比较地址，而是比较对象里面实际存储的值是否相等。
+
 ### hashcode 与 equals
+
+**equals用来判断两个对象是否相等，hashCode用来帮助哈希集合快速定位对象**。
+
+- 如果两个对象通过equals比较为true，那么它们的hashCode必须相同。
+- 如果两个对象的hashCode相同，equals不一定为true，因为不同对象也可能发生哈希冲突。
+- 如果参与equals比较的信息没有改变，那么同一个对象在一次程序运行期间，多次调用hashCode应该得到相同的结果。
+
+重写 equals 也必须重写 hashCode 原因在于：HashMap/HashSet判断对象的方式；
+以 HashMap 为例，查找一个 key，会根据 key 的 hashCode 计算机哈希值，通过它计算得到桶下标，找到桶后，先比较保存的 hash，再用 `==` 或 `equals` 判断是不是同一个 key。
+
+所以，只重写 equals 不重写 hashCode，两个业务上相等的对象可能产生不同的哈希值，导致存在过这个key，换一个相等的对象却查不到。
+
+此外，**对象作为HashMap的key之后，不要修改参与equals和hashCode计算的字段**。否则，存入时计算的哈希值和查找时计算的哈希值可能不一致，也会出现查不到的问题。
 
 ### String 常用方法
 
+- **获取长度**：`int length()`：返回字符串的长度（字符个数）。例：`"abc".length()` → 3
+- **判断内容**：`boolean equals(Object obj)`：比较两个字符串的内容是否完全相同（区分大小写）。例：`"abc".equals("ABC")` → false
+- **截取子串：**`String substring(int beginIndex)`：从指定索引开始截取到末尾。例：`"hello".substring(2)` → "llo"
+- **去除空格：**`String trim()`：去除字符串首尾的空白字符（空格、制表符等）。例：`" abc ".trim()` → "abc"
+- **替换内容：**`String replace(char oldChar, char newChar)`：替换所有指定字符。例：`"aaa".replace('a', 'b')` → "bbb"
+- **判断空字符串：**`boolean isEmpty()`：判断字符串长度是否为 0（注意：`null` 调用会报错，需先判空）。
+
 ### String、StringBuffer、StringBuilder
+
+三者都可用于处理字符串，主要区别在于**内容是否可变、是否支持多线程共享，以及适合什么场景**。
+
+| 特性         | String                     | StringBuilder      | StringBuffer                         |
+| ------------ | -------------------------- | ------------------ | ------------------------------------ |
+| 内容是否可变 | 不可变                     | 可变               | 可变                                 |
+| 线程安全性   | 内容可安全共享             | 不提供同步保护     | 方法提供同步保护，组合操作需另行判断 |
+| 适用场景     | 字符串存储、传递和少量拼接 | 单个线程内频繁拼接 | 多线程共享同一个可变字符串实例       |
+
+> **应用是多线程的，不代表就必须使用StringBuffer**。比如Web请求中的局部StringBuilder，每个请求各用各的实例，没有共享，通常就不需要StringBuffer。
 
 ## 新特性
 
@@ -1454,27 +1506,236 @@ synchronized (lockObj) {
 
 ### Java8
 
+| **特性名称**                 | **描述**                                                     | **示例或说明**                                               |
+| ---------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| **Lambda 表达式**            | 简化匿名内部类，支持函数式编程                               | `(a, b) -> a + b` 代替匿名类实现接口                         |
+| **函数式接口**               | 仅含一个抽象方法的接口，可用 `@FunctionalInterface` 注解标记 | `Runnable`, `Comparator`, 或自定义接口 `@FunctionalInterface interface MyFunc { void run(); }` |
+| **Stream API**               | 提供链式操作处理集合数据，支持并行处理                       | `list.stream().filter(x -> x > 0).collect(Collectors.toList())` |
+| **Optional 类**              | 封装可能为 `null` 的对象，减少空指针异常                     | `Optional.ofNullable(value).orElse("default")`               |
+| **方法引用**                 | 简化 Lambda 表达式，直接引用现有方法                         | `System.out::println` 等价于 `x -> System.out.println(x)`    |
+| **接口的默认方法与静态方法** | 接口可定义默认实现和静态方法，增强扩展性                     | `interface A { default void print() { System.out.println("默认方法"); } }` |
+| **并行数组排序**             | 使用多线程加速数组排序                                       | `Arrays.parallelSort(array)`                                 |
+| **重复注解**                 | 允许同一位置多次使用相同注解                                 | `@Repeatable` 注解配合容器注解使用                           |
+| **类型注解**                 | 注解可应用于更多位置（如泛型、异常等）                       | `List<@NonNull String> list`                                 |
+| **CompletableFuture**        | 增强异步编程能力，支持链式调用和组合操作                     | `CompletableFuture.supplyAsync(() -> "result").thenAccept(System.out::println)` |
+
 ### Java21
 
+**新语言特性：**
 
+- **Switch 语句的模式匹配（JEP 441）**：它允许在`switch`的`case`标签中使用模式匹配，使操作更加灵活和类型安全，减少了样板代码和潜在错误。例如，对于不同类型的账户类，可以在`switch`语句中直接根据账户类型的模式来获取相应的余额，如`case SavingsAccount sa -> result = sa.getSavings();`
+- **记录模式（Record Patterns，JEP 440）**：将模式匹配扩展到记录类（record），允许在 `instanceof` 或 `switch` 中直接对 record 进行解构。例如：`if (obj instanceof Point(int x, int y)) { ... }`，可以直接把 `Point` 记录的组件解构到 `x`、`y` 变量中。
+- **字符串模板（预览版，JEP 430）**：提供了一种更可读、更易维护的方式来构建复杂字符串，支持在字符串字面量中直接嵌入表达式。需要通过模板处理器（如 `STR`）调用，嵌入表达式使用 `\{...}` 语法。例如，以前可能需要使用 `"hello " + name + ", welcome!"` 这样的方式拼接字符串，Java 21 中可以写成 `STR."hello \{name}, welcome!"`。注意：该特性在 JDK 23 中已被撤回以待重新设计。
+
+**新并发特性方面：**
+
+- **虚拟线程**：这是 Java 21 引入的一种轻量级并发的新选择。它的栈在堆上动态分配，运行时挂载到平台载体线程（carrier thread）上执行，挂起时栈被卸载到堆中，因此可以创建大量虚拟线程而不消耗大量内存，显著提升了 **I/O 密集型**应用的吞吐量和响应速度。可以使用静态构建方法、构建器或 `ExecutorService` 来创建和使用虚拟线程。
+- **Scoped Values（范围值）**：提供了一种在线程间共享不可变数据的新方式，避免使用传统的线程局部存储，促进了更好的封装性和线程安全，可用于在不通过方法参数传递的情况下，传递上下文信息，如用户会话或配置设置。
 
 ## 序列化
 
 > 背景，如何实现
 
+### 如何把一个对象从一个 JVM 转移到另一个 JVM？
 
+#### 使用序列化与反序列化
+
+将对象序列化为字节流，并将其发送到另一个 JVM，然后在另一个 JVM 中反序列化字节流恢复对象。可通过 Java 的 ObjectOutputStream 和 ObjectInputStream 来实现。
+
+#### 使用消息传递机制
+
+利用消息传递机制，比如使用消息队列（如 RabbitMQ、Kafka）或者通过网络套接字进行通信，将对象从一个 JVM 发送到另一个。这需要自定义协议来序列化对象并在另一个 JVM 中反序列化。
+
+#### 使用远程方法调用（RPC）
+
+可使用远程方法调用框架，如 gRPC，来实现对象在不同 JVM 之间的传输。远程方法调用可以让你在分布式系统中调用远程 JVM 上的对象的方法。
+
+#### 使用共享数据库或缓存
+
+将对象存储在共享数据库（如 MySQL、PostgreSQL）或共享缓存（如 Redis）中，让不同的 JVM 可以访问这些共享数据。这种方法适用于需要共享数据但不需要直接传输对象的场景。
+
+### 如何自己实现序列化与反序列化？
+
+我会先定义一套对象和字节流之间的协议，而不是直接把字段拼起来。第一版明确支持基本类型、字符串、列表和简单对象；整数约定字节序，字符串约定 UTF-8 和字节长度，并区分 `null` 和空串。
+
+字节流分为消息头和消息体：消息头放魔数、版本、消息体长度和类型标识；消息体按“字段编号、字段类型、数据长度、字段数据”组织。字段编号固定，方便后续字段顺序调整和版本兼容。
+
+序列化时按协议写字段；反序列化时先校验消息头，再按编号和类型解析并创建对象。如果走 TCP，还要按长度处理粘包和半包。版本兼容上，新字段用新编号，旧版本按长度跳过不认识的字段，新版本对缺失字段用默认值，删除的编号不复用。
+
+另外要处理循环引用：支持对象图就给对象编号并写引用编号，不支持就检测后报错。反序列化还要限制消息大小、字符串长度、集合大小和嵌套深度，类型标识只能映射到白名单类型，不能按输入任意加载类。
+
+实际项目中如果没有特殊要求，优先用成熟方案：跨语言和性能优先考虑 Protobuf，可读性优先考虑 JSON。
+
+### 将对象转为二进制字节流具体操作？
+
+像序列化和反序列化，这类可逆操作无论是何机制，都会有对应的**处理与解析协议**，例如：加密/解密、TCP的粘包/拆包。序列化机制通过序列化协议进行处理，与class文件类似，它定义了序列化后的字节流格式，然后对此格式进行操作生成符合格式的字节流或讲字节流解析为对象。
+
+在Java中通过**序列化对象流**来完成序列化和反序列化：
+
+- **`ObjectOutputStream`**：通过`writeObject()`方法做序列化操作。
+- **`ObjectInputStream`**：通过`readObject()`方法做反序列化操作。
+
+**只有实现了Serializable或Externalizable接口的类的对象才能被序列化**，否则抛出异常。
+
+实现对象序列化：
+
+1. 让类实现Serializable接口：
+
+```java
+import java.io.Serializable;
+
+public class MyClass implements Serializable {
+    // class code
+}
+```
+
+2. 创建输出流并写入对象：
+
+```java
+import java.io.FileOutputStream;
+import java.io.ObjectOutputStream;
+
+MyClass obj = new MyClass();
+try {
+    FileOutputStream fileOut = new FileOutputStream("object.ser");
+    ObjectOutputStream out = new ObjectOutputStream(fileOut);
+    out.writeObject(obj);
+    out.close();
+    fileOut.close();
+} catch (IOException e) {
+    e.printStackTrace();
+}
+```
+
+实现对象反序列化：
+
+- 创建输入流并读取对象：
+
+```java
+import java.io.FileInputStream;
+import java.io.ObjectInputStream;
+
+MyClass newObj = null;
+try {
+    FileInputStream fileIn = new FileInputStream("object.ser");
+    ObjectInputStream in = new ObjectInputStream(fileIn);
+    newObj = (MyClass) in.readObject();
+    in.close();
+    fileIn.close();
+} catch (IOException | ClassNotFoundException e) {
+    e.printStackTrace();
+}
+```
+
+通过以上步骤，对象 obj 会被序列化并写入到文件 "object.ser" 中，然后通过反序列化操作，从文件中读取字节流并恢复为对象 newObj。这种方式可以方便地将对象转换为字节流用于持久化存储、网络传输等操作。需要注意的是，要确保类实现了 Serializable 接口，并且所有需要序列化的（即非 `static`、非 `transient`）成员变量都是 Serializable 的才能被正确序列化；被 `transient` 或 `static` 修饰的字段不会参与默认序列化。
 
 ## 设计模式
 
 > volatile和sychronized实现单例模式，代理模式与适配器模式，责任链模式及其使用场景，策略模式与责任链模式及其场景
 
+### volatile和sychronized实现单例模式
 
+```java
+public class SingleTon {
+
+    // volatile 关键字修饰变量 防止指令重排序
+    private static volatile SingleTon instance = null;
+    private SingleTon(){}
+     
+    public static  SingleTon getInstance(){
+        if(instance == null){
+            //同步代码块 只有在第一次获取对象的时候会执行到 ，第二次及以后访问时 instance变量均非null故不会往下执行了 直接返回啦
+            synchronized(SingleTon.class){
+                if(instance == null){ // 拿到锁后再次确认，防止重复创建
+                    instance = new SingleTon();
+                }
+            }
+        }
+        return instance;
+    }
+}
+```
+
+正确的双重检查锁定模式需要使用 volatile。volatile主要包含两个功能。
+
+- **保证可见性**。使用 volatile 定义的变量，将会保证对所有线程的可见性。
+- **禁止指令重排序优化**。
+
+由于 volatile 禁止对象创建时指令之间重排序，所以其他线程不会访问到一个未初始化的对象，从而保证安全性。
+
+### 代理模式 vs. 适配器模式
+
+- **目的不同**：代理模式主要关注控制对对象的访问，而适配器模式则用于接口转换，使不兼容的类能够一起工作。
+- **结构不同**：代理模式一般包含抽象主题、真实主题和代理三个角色，适配器模式包含目标接口、适配器和被适配者三个角色。
+- **应用场景不同**：代理模式常用于添加额外功能或控制对对象的访问，适配器模式常用于让不兼容的接口协同工作。
 
 ## I/O
 
 >NIO
 
+### Java 如何实现网络IO高并发编程？
+
+使用 Java NIO，一种同步非阻塞的I/O模型，也是I/O多路复用的基础。
+
+### BIO, NIO, AIO
+
+- BIO（blocking IO）：传统的 java.io 包，基于流模型实现，交互的方式是同步、阻塞方式，也就是说在读入输入流或者输出流时，在读写动作完成之前，线程会一直阻塞在那里，它们之间的调用是可靠的线性顺序。优点是代码比较简单、直观；缺点是 IO 的效率和扩展性很低，容易成为应用性能瓶颈。
+- NIO（non-blocking IO） ：Java 1.4 引入的 java.nio 包，提供了 Channel、Selector、Buffer 等新的抽象，可以构建多路复用的、同步非阻塞 IO 程序，同时提供了更接近操作系统底层高性能的数据操作方式。
+- AIO（Asynchronous IO） ：也称 NIO.2，是 Java 1.7 引入的，对 NIO 的扩展，提供了异步非阻塞的 IO 操作方式，所以人们叫它 AIO（Asynchronous IO）。异步 IO 是基于事件和回调机制实现的，也就是应用操作之后会直接返回，不会阻塞在那里，当后台处理完成，操作系统会通知相应的线程进行后续的操作。
+
+### NIO 如何实现？
+
+### 那些框架使用了 NIO？
+
+**Netty**，它在Java NIO之上封装了网络通信能力，我们不用自己写Selector循环、维护连接状态，就能实现网络服务。
+
 
 
 ## 其他
 
+### 一个类想自定义排序规则，如何实现？
+
+可以使用Comparable接口来实现。首先在类中实现Comparable接口，并重写compareTo方法，然后在compareTo方法中实现想要的排序逻辑。然后在需要对该类的对象列表进行排序的地方，使用Collections.sort()方法对列表进行排序即可。
+
+举例：
+
+```java
+public class Student implements Comparable<Student> {
+    private int id;
+    private int score;
+
+    // 构造方法和其他属性、方法省略
+
+    @Override
+    public int compareTo(Student other) {
+        if (this.score != other.score) {
+            return Integer.compare(other.score, this.score); // 按照分数降序排序
+        } else {
+            return Integer.compare(this.id, other.id); // 如果分数相同，则按照学号升序排序
+        }
+    }
+}
+```
+
+```java
+List<Student> students = new ArrayList<>();
+// 添加学生对象到列表中
+Collections.sort(students);
+```
+
+### Native 方法
+
+native方法是一种特殊类型的方法，它允许Java代码调用外部的本地代码，即用C、C++或其他语言编写的代码。
+
+native关键字是Java语言中的一种声明，用于标记一个方法的实现将在外部定义。
+
+要实现native方法，需要完成以下步骤：
+
+1. **生成 JNI 头文件**：使用 `javac -h <dir>` 选项从你的 Java 类生成 C/C++ 的头文件，这个头文件包含了所有 native 方法的原型（注意：旧的独立工具 `javah` 自 Java 9 起被废弃，Java 10 已正式移除，应改用 `javac -h`）。
+2. **编写本地代码**：使用C/C++编写本地方法的实现，并确保方法签名与生成的头文件中的原型匹配。
+3. **编译本地代码**：将C/C++代码编译成动态链接库（DLL，在Windows上），共享库（SO，在Linux上）
+4. **加载本地库**：在Java程序中，使用System.loadLibrary()方法来加载你编译好的本地库，这样JVM就能找到并调用native方法的实现了。
+
+### Java 进程如何与操作系统交互？
+
+Java 程序运行在 JVM 上，而 JVM 就是一个操作系统进程，所以Java跟操作系统的交互本质上是通过JVM这个中间层来完成的。
